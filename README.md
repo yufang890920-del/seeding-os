@@ -1,5 +1,7 @@
 # Seeding OS — 通用相邻场景工作台
 
+公开地址：https://yufang890920-del.github.io/seeding-os/
+
 这是一个纯前端工作台：品牌、产品、相邻场景、比较优势、热帖、UGC 号、计划、每日数据都可以自己输入。
 
 ## 使用
