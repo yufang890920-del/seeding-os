@@ -117,7 +117,10 @@
       if (layer === 'search' && !/gayalab|search/i.test(text)) text += ' ' + S.ctaSearch[i % S.ctaSearch.length];
       return text;
     }
-    const seeds = (S.commentSeeds[post?.type] || S.commentSeeds.general || []);
+    const qSeeds = (S.commentSeeds[post?.type] || S.commentSeeds.general || []);
+    const sSeeds = (S.commentStatements?.[post?.type] || S.commentStatements?.general || []);
+    const useStatement = i % 2 === 0 && sSeeds.length;
+    const seeds = useStatement ? sSeeds : qSeeds;
     let text = seeds[(i + (post?.id?.charCodeAt(1) || 0)) % Math.max(1, seeds.length)] || 'Ini outfit yang gampang ditiru. Kaos putihnya yang jadi penentu, ya?';
     if (layer === 'profile') text += ' ' + S.ctaProfile[i % S.ctaProfile.length];
     if (layer === 'search') text += ' ' + S.ctaSearch[i % S.ctaSearch.length];
@@ -131,6 +134,14 @@
     complaint: ['Setelah dicuci masih sama nggak?', 'Ini kaos lama atau baru beli?', 'Bagian lehernya masih aman?', 'Kamu akhirnya ganti bahan atau tetap pakai?'],
     general: ['Ini buat kerja atau santai?', 'Outer-nya juga dari brand yang sama?', 'Kaosnya size berapa?', 'Yang bikin rapi kaosnya atau potongannya?']
   };
+  const COPY_TAILS_STATEMENT = {
+    kemeja: ['Bagian dalamnya yang bikin look-nya rapi.', 'Warna netralnya aman buat kerja.', 'Potongan luarnya yang bikin beda.'],
+    polo: ['Kerahnya yang bikin rapi.', 'Warnanya aman buat kerja.', 'Fit-nya yang bikin nyaman.'],
+    jeans: ['Proporsi atasannya yang bikin seimbang.', 'Warna jeans-nya yang bikin look bersih.', 'Bagian bawahnya yang bikin beda.'],
+    outfit: ['Item yang dipakai ulangnya yang bikin bagus.', 'Proporsinya yang bikin rapi.', 'Detail kecilnya yang bikin niat.'],
+    complaint: ['Setelah dicuci memang paling kelihatan.', 'Bagian lehernya yang paling ngaruh.', 'Bahan yang agak berat lebih aman.'],
+    general: ['Proporsinya yang bikin beda.', 'Detail kecilnya yang bikin rapi.', 'Warnanya yang bikin enak dilihat.']
+  };
   function buildPlan() {
     const dates = weekDates();
     const accounts = S.accounts.filter((a) => a.status !== '暂停');
@@ -139,8 +150,8 @@
     const posts = S.posts.filter((p) => p.status !== '不合格');
     const pool = posts.length ? posts : S.posts;
     const goal = Math.max(1, Number(S.settings.commentGoal || 30));
-    const profileN = Math.round(goal * 0.2);
-    const searchN = Math.round(goal * 0.1);
+    const profileN = Math.round(goal * 0.15);
+    const searchN = Math.round(goal * 0.05);
     const plan = [];
     dates.forEach((date, di) => {
       const usedCopy = new Set();
@@ -161,7 +172,7 @@
           const layer = i < goal - profileN - searchN ? 'none' : i < goal - searchN ? 'profile' : 'search';
           let copy = commentFor(p, layer, i);
           if (layer === 'none' && usedCopy.has(copy)) {
-            const tails = COPY_TAILS[p.type] || COPY_TAILS.general;
+            const tails = copy.includes('?') ? (COPY_TAILS[p.type] || COPY_TAILS.general) : (COPY_TAILS_STATEMENT[p.type] || COPY_TAILS_STATEMENT.general);
             for (const tail of tails) {
               if (!usedCopy.has(copy + ' ' + tail)) { copy = copy + ' ' + tail; break; }
             }
@@ -311,7 +322,7 @@
         <div class="checklist">
           <div class="check-item"><span class="check-dot done">✓</span><span>确认 3 个 UGC 号可派单，主页/橱窗可用</span><span class="meta">${c.ready}/${S.accounts.length}</span></div>
           <div class="check-item"><span class="check-dot ${eligible >= 5 ? 'done' : ''}">✓</span><span>热帖池有 5 条以上“产品场景确认”的帖子</span><span class="meta">${eligible} 条</span></div>
-          <div class="check-item"><span class="check-dot">✓</span><span>今天 ${S.settings.commentGoal} 条评论按 70/20/10 分好 CTA</span><span class="meta">见计划</span></div>
+          <div class="check-item"><span class="check-dot">✓</span><span>今天 ${S.settings.commentGoal} 条评论按 80/15/5 分好 CTA</span><span class="meta">见计划</span></div>
           <div class="check-item"><span class="check-dot">✓</span><span>发布后回填实发 URL，T+48 再验收</span><span class="meta">SOP</span></div>
         </div>
       </div>
@@ -623,13 +634,19 @@
     const uniqueCopy = new Set(comments.map((t) => t.copy)).size;
     const duplicateCopy = comments.length - uniqueCopy;
     const pendingPosts = comments.filter((t) => taskPost(t)?.status !== '可派单').length;
+    const qCount = comments.filter((t) => /\?/.test(t.copy)).length;
+    const qPct = comments.length ? Math.round(qCount / comments.length * 100) : 0;
+    const avgWords = comments.length ? Math.round(comments.reduce((n, t) => n + t.copy.split(/\s+/).length, 0) / comments.length) : 0;
+    const openings = {};
+    comments.forEach((t) => { const w = t.copy.split(/\s+/)[0] || ''; openings[w] = (openings[w] || 0) + 1; });
+    const topOpening = Object.entries(openings).sort((a, b) => b[1] - a[1])[0] || ['—', 0];
     return `
-    <div class="page-head"><div><div class="eyebrow">PLAN / 7 DAYS</div><h2>一周评论与 UGC 排班。</h2><p>每天 ${comments.length} 条评论 + ${videos.length} 条 UGC；评论按 70/20/10 分配纯互动/软主页/搜索。先按这个跑，发布后在发布台回填 URL。</p></div></div>
+    <div class="page-head"><div><div class="eyebrow">PLAN / 7 DAYS</div><h2>一周评论与 UGC 排班。</h2><p>每天 ${comments.length} 条评论 + ${videos.length} 条 UGC；评论按 80/15/5 分配纯互动/软主页/搜索。先按这个跑，发布后在发布台回填 URL。</p></div></div>
     <div class="week-strip">${ds.map((d, i) => { const m = metricFor(d); const t = planFor(d); return `<button class="day-btn ${i === day ? 'active' : ''}" data-action="set-day" data-day="${i}"><div class="dow">${dowFmt(d)}</div><div class="date">${dateFmt(d)}</div><div class="clicks">${m.clicks} clicks · ${t.filter((x) => x.type === 'comment').length} 评论</div><div class="bar"><i style="width:${Math.min(100, m.clicks)}%"></i></div></button>`; }).join('')}</div>
     <div class="plan-summary"><div><b>${comments.length}</b><span>评论 / DAY</span></div><div><b>${videos.length}</b><span>UGC / DAY</span></div><div><b>${c.total.toFixed(0)}</b><span>模型点击 / DAY</span></div><div><b>${st.done}/${st.all}</b><span>已发布任务</span></div></div>${comments.length === 0 ? '<div class="warn mt10">还没有目标帖：当前只有 UGC 内容任务。先去热帖池添加真实帖子，再用 Codex 生成评论。<div class="flex mt10"><button class="btn primary" data-action="nav" data-page="posts">去热帖池</button></div></div>' : ''}
     <div class="split">
       <div>
-        <div class="plan-section"><div class="plan-head"><h3>评论任务</h3><span>${date} · ${dowFmt(date)} · 70/20/10 · <span class="badge ${duplicateCopy ? 'amber' : 'green'}">重复句 ${duplicateCopy}</span>${pendingPosts ? ` <span class="badge amber">${pendingPosts} 条待确认目标帖</span>` : ''}</span></div>
+        <div class="plan-section"><div class="plan-head"><h3>评论任务</h3><span>${date} · ${dowFmt(date)} · 80/15/5 · <span class="badge ${duplicateCopy ? 'amber' : 'green'}">重复句 ${duplicateCopy}</span>${pendingPosts ? ` <span class="badge amber">${pendingPosts} 条待确认目标帖</span>` : ''}</span></div>
           <div class="card" style="padding:0;overflow:hidden">
             <div style="padding:11px 13px"><div class="cta-mix"><i class="none" style="width:${mix.none / Math.max(1, comments.length) * 100}%"></i><i class="profile" style="width:${mix.profile / Math.max(1, comments.length) * 100}%"></i><i class="search" style="width:${mix.search / Math.max(1, comments.length) * 100}%"></i></div><div class="legend"><span><i style="background:#c9c2b3"></i>纯互动 ${mix.none}</span><span><i style="background:#8ea1e8"></i>软主页 ${mix.profile}</span><span><i style="background:#d9ff43"></i>搜索 ${mix.search}</span></div></div>
             <div class="table-wrap" style="border:0;border-top:1px solid var(--line);border-radius:0;max-height:560px;overflow:auto"><table class="fit plan-table"><thead><tr><th>时间</th><th>账号 / 状态</th><th>目标帖 / 层级</th><th>评论正文</th><th></th></tr></thead><tbody>${comments.map((t) => { const a = taskAccount(t); const p = taskPost(t); return `<tr><td><span class="slot">${t.time}</span></td><td><div class="acc-mini"><span class="avatar">${esc((a?.name || '?').slice(0, 1))}</span><span>${esc(a?.handle || '')}</span></div><div style="margin-top:4px">${statusBadge(t.status)}</div></td><td><div class="td-main">@${esc(p?.creator || '')}</div><div class="td-sub">${esc(p?.type || '')} · <span class="badge ${layerBadge(t.layer)}">${layerLabel(t.layer)}</span> ${statusBadge(p?.status || '待确认')}</div></td><td><div class="copy trunc">${esc(t.copy)}</div></td><td><div class="actions"><button class="iconbtn" data-action="copy-task" data-id="${t.id}" title="复制">${icon('copy')}</button><button class="iconbtn" data-action="edit-task" data-id="${t.id}" title="改文案">${icon('edit')}</button><button class="iconbtn" data-action="open-publish" data-id="${t.id}" title="发布">${icon('send')}</button></div></td></tr>`; }).join('')}</tbody></table></div>
@@ -641,6 +658,13 @@
       </div>
       <div>
         <div class="card"><div class="card-head"><div><div class="card-title">今日账号负载</div><div class="card-sub">可派单号每天不超过 7 条评论</div></div></div>${load.map(({ a, n }) => `<div class="bar-row"><span class="l">${esc(a.handle)}</span><div class="t"><i style="width:${Math.min(100, n / 7 * 100)}%"></i></div><span class="n">${n}</span></div>`).join('')}<div class="${load.some((x) => x.n > 7) ? 'warn' : 'okbox'} mt10">${load.some((x) => x.n > 7) ? '有账号超过 7 条/天，建议减少或拆到第二天。' : '负载正常：每人 6–7 条，不会像机器号。'}</div></div>
+        <div class="card mt14"><div class="card-head"><div><div class="card-title">评论体检</div><div class="card-sub">按“像人”而不是“像广告”检查</div></div><span class="badge ${qPct > 50 ? 'amber' : 'green'}">${qPct > 50 ? '问句偏多' : '问句正常'}</span></div>
+          <div class="bar-row"><span class="l">问句比例</span><div class="t"><i style="width:${qPct}%;background:${qPct > 50 ? '#d8a33a' : '#9b84cf'}"></i></div><span class="n">${qPct}%</span></div>
+          <div class="bar-row"><span class="l">CTA 比例</span><div class="t"><i style="width:${comments.length ? Math.round((comments.length - comments.filter((t) => t.layer === 'none').length) / comments.length * 100) : 0}%"></i></div><span class="n">${comments.length ? Math.round((comments.length - comments.filter((t) => t.layer === 'none').length) / comments.length * 100) : 0}%</span></div>
+          <div class="bar-row"><span class="l">平均词数</span><div class="t"><i style="width:${Math.min(100, avgWords / 24 * 100)}%"></i></div><span class="n">${avgWords}</span></div>
+          <div class="note mt10">最多开头：<b>${esc(topOpening[0])}</b> × ${topOpening[1]}。问句建议 ≤50%，CTA 建议 ≤20%；重复开头要换。</div>
+          <div class="${qPct > 50 || topOpening[1] > 4 ? 'warn' : 'okbox'} mt10">${qPct > 50 ? '问句太多会像采访。把一部分改成陈述、经验或直接回答。' : topOpening[1] > 4 ? '同一个开头重复太多，换一个动作/画面/细节开头。' : '比例正常：保持短句、具体细节，不要每条都提问。'}</div>
+        </div>
         <div class="card mt14"><div class="card-head"><div><div class="card-title">本周执行提醒</div></div></div><div class="rule-list"><div class="rule"><span class="n">01</span><div><b>先拍 UGC，再发评论</b><span>主页没有承接物时，评论里的“di profil”会浪费。</span></div></div><div class="rule"><span class="n">02</span><div><b>每条评论只做一件事</b><span>纯互动/主页/搜索，不要三合一。</span></div></div><div class="rule"><span class="n">03</span><div><b>发布后回填实发 URL</b><span>没有 URL 不算完成；T+48 再验收。</span></div></div></div><button class="btn primary" style="width:100%;margin-top:12px" data-action="nav" data-page="publish">${icon('send')}打开今日发布台</button></div>
         <div class="card mt14"><div class="card-head"><div><div class="card-title">本周目标</div></div></div><div class="flex" style="justify-content:space-between"><span class="tiny">产品点击</span><b>${num(weekMetrics().reduce((a, m) => a + m.clicks, 0))} / 700</b></div><div class="meter mt10"><i style="width:${Math.min(100, weekMetrics().reduce((a, m) => a + m.clicks, 0) / 700 * 100)}%"></i></div><div class="note mt10">100/天是主目标，不是每天都必须正好 100；第一周看周累计与第 7 天是否稳定。</div></div>
       </div>
