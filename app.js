@@ -10,8 +10,12 @@
   const pct = (v) => (Number(v || 0)).toFixed(v < 1 ? 2 : 1) + '%';
   const uid = (p) => p + Math.random().toString(36).slice(2, 8);
   const KEY = 'gayalab.seeding.v2';
-  const CODEX_API = 'http://127.0.0.1:8767';
   const IS_LOCAL = ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
+  function codexEndpoint() {
+    const configured = String(S.settings.codexApi || '').trim();
+    if (configured) return configured.replace(/\/$/, '');
+    return IS_LOCAL ? 'http://127.0.0.1:8767' : '';
+  }
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
   const ICONS = {
@@ -105,6 +109,14 @@
   function formatShortDate(d) { const x = new Date(d + 'T12:00:00'); return `${x.getMonth() + 1}.${x.getDate()}`; }
 
   function commentFor(post, layer, i) {
+    if (Array.isArray(S.commentBank) && S.commentBank.length) {
+      const exact = S.commentBank.filter((c) => c.layer === layer);
+      const pool = exact.length ? exact : S.commentBank;
+      let text = pool[(i + (post?.id?.charCodeAt(1) || 0)) % pool.length].text;
+      if (layer === 'profile' && !/profil/i.test(text)) text += ' ' + S.ctaProfile[i % S.ctaProfile.length];
+      if (layer === 'search' && !/gayalab|search/i.test(text)) text += ' ' + S.ctaSearch[i % S.ctaSearch.length];
+      return text;
+    }
     const seeds = (S.commentSeeds[post?.type] || S.commentSeeds.general || []);
     let text = seeds[(i + (post?.id?.charCodeAt(1) || 0)) % Math.max(1, seeds.length)] || 'Ini outfit yang gampang ditiru. Kaos putihnya yang jadi penentu, ya?';
     if (layer === 'profile') text += ' ' + S.ctaProfile[i % S.ctaProfile.length];
@@ -137,28 +149,30 @@
         for (let v = 0; v < n; v++) {
           plan.push({
             id: `v-${di}-${ai}-${v}`, date, time: v === 0 ? '09:30' : '19:30', type: 'video', accountId: a.id,
-            concept: (a.pillars && a.pillars[(v + di) % a.pillars.length]) || '产品场景演示',
+            concept: [S.weeklyThemes?.[di], (a.pillars && a.pillars[(v + di) % a.pillars.length])].filter(Boolean).join(' · ') || '产品场景演示',
             status: '待拍摄', url: '', publishedAt: '', dueAt: '', verification: '未到期'
           });
         }
       });
-      for (let i = 0; i < goal; i++) {
-        const a = assignable[i % assignable.length];
-        const p = pool[(i + di * 3) % pool.length];
-        const layer = i < goal - profileN - searchN ? 'none' : i < goal - searchN ? 'profile' : 'search';
-        let copy = commentFor(p, layer, i);
-        if (layer === 'none' && usedCopy.has(copy)) {
-          const tails = COPY_TAILS[p.type] || COPY_TAILS.general;
-          for (const tail of tails) {
-            if (!usedCopy.has(copy + ' ' + tail)) { copy = copy + ' ' + tail; break; }
+      if (assignable.length && pool.length) {
+        for (let i = 0; i < goal; i++) {
+          const a = assignable[i % assignable.length];
+          const p = pool[(i + di * 3) % pool.length];
+          const layer = i < goal - profileN - searchN ? 'none' : i < goal - searchN ? 'profile' : 'search';
+          let copy = commentFor(p, layer, i);
+          if (layer === 'none' && usedCopy.has(copy)) {
+            const tails = COPY_TAILS[p.type] || COPY_TAILS.general;
+            for (const tail of tails) {
+              if (!usedCopy.has(copy + ' ' + tail)) { copy = copy + ' ' + tail; break; }
+            }
           }
+          usedCopy.add(copy);
+          plan.push({
+            id: `c-${di}-${i}`, date, time: ['10:30', '14:30', '20:00'][i % 3], type: 'comment', accountId: a.id,
+            postId: p.id, layer, copy, floor: p.floor || '一级留言',
+            status: '待准备', url: '', publishedAt: '', dueAt: '', verification: '未到期'
+          });
         }
-        usedCopy.add(copy);
-        plan.push({
-          id: `c-${di}-${i}`, date, time: ['10:30', '14:30', '20:00'][i % 3], type: 'comment', accountId: a.id,
-          postId: p.id, layer, copy, floor: p.floor || '一级留言',
-          status: '待准备', url: '', publishedAt: '', dueAt: '', verification: '未到期'
-        });
       }
     });
     return plan;
@@ -218,7 +232,7 @@
       <div class="sidebar-foot">
         <div class="goal-mini"><span>WEEK CLICKS</span><b>${num(weekClicks)}<small> / ${num(weekTarget)}</small></b></div>
         <div class="meter"><i style="width:${Math.min(100, weekClicks / Math.max(1, weekTarget) * 100)}%"></i></div>
-        <div class="badge-line" style="margin-top:7px">${IS_LOCAL ? '● CODEX · LOCAL 8767' : '● STATIC · SHARE MODE'}</div>
+        <div class="badge-line" style="margin-top:7px">${codexEndpoint() ? '● CODEX · CONNECTED' : '● STATIC · SHARE MODE'}</div>
         <div class="side-note">目标 ${S.settings.targetClicks} clicks/day · ${c.ready} 个可派单账号<br>当前模型预估 ${c.total.toFixed(0)}/天 · 差额 ${Math.max(0, c.gap).toFixed(0)}</div>
         <button class="side-reset" data-action="open-project">项目设置 / 切换参考</button><br><button class="side-reset" data-action="reset-demo">重置示例数据</button>
       </div>
@@ -313,13 +327,140 @@
     </div>`;
   }
 
+  /* ---------- Setup / onboarding ---------- */
+  let setupAdvIndex = 10;
+  function setupAdvRow(a = {}) {
+    const idx = setupAdvIndex++;
+    return `<div class="setup-adv-row" data-adv-row><input class="input" name="adv_title_${idx}" placeholder="优势，例如 230gsm 不透" value="${esc(a.title || '')}"><input class="input" name="adv_proof_${idx}" placeholder="证据 / 测试方法" value="${esc(a.proof || '')}"><button type="button" class="iconbtn" data-action="setup-remove-adv" title="删除">${icon('x')}</button></div>`;
+  }
+  function pageSetup() {
+    const st = S.settings;
+    const initial = (S.advantages && S.advantages.length >= 2 ? S.advantages : [{}, {}]).slice(0, 5);
+    return `<div class="setup-shell">
+      <div class="setup-top"><div class="setup-brand"><div class="brand-mark">${esc((st.brand || 'S').slice(0, 1).toUpperCase())}</div><div><b>${esc(st.brand || 'Seeding OS')}</b><span>SETUP / NEW PROJECT</span></div></div><div class="flex">${st.setupComplete ? '<button class="btn" data-action="nav" data-page="overview">返回工作台</button>' : ''}<span class="badge ${codexEndpoint() ? 'green' : 'gray'}">${codexEndpoint() ? 'CODEX CONNECTED' : 'CODEX NOT CONFIGURED'}</span></div></div>
+      <div class="setup-grid">
+        <div class="setup-copy"><div class="eyebrow">START HERE / 01</div><h2>先告诉我<br><em>两件事。</em></h2><p>你的产品，和 2–5 个能拿证据的比较优势。剩下的相邻场景、UGC 账号、一周内容和评论句，交给 Codex 生成。</p><div class="setup-steps">
+          <div class="setup-step"><span class="n">01</span><div><b>产品是什么</b><span>品牌、品类、市场、目标语言；不需要先写完整 Brief。</span></div></div>
+          <div class="setup-step"><span class="n">02</span><div><b>凭什么选你</b><span>2–5 条可公开说、能拿测试/实物证明的优势。</span></div></div>
+          <div class="setup-step"><span class="n">03</span><div><b>让 Codex 接下去</b><span>生成定位、相邻场景、3–5 个 UGC 号、7 天主题、评论句和搜索词。</span></div></div>
+        </div></div>
+        <div class="setup-card"><h3>建立你的工作台</h3><div class="sub">Gayalab 只是参考示例；这里填的是你自己的产品。</div>
+          <form id="setup-form" data-form="setup">
+            <div class="form-grid mt14">
+              ${field('品牌', 'brand', st.brand || '', { required: true, placeholder: '你的品牌' })}
+              ${field('主推产品', 'product', st.product || '', { required: true, placeholder: '你的主推产品' })}
+              ${field('品类', 'category', st.category || '', { placeholder: '例如 基础款 T 恤 / 护肤 / 小家电' })}
+              ${field('市场', 'market', st.market || '', { placeholder: '例如 Indonesia' })}
+              ${field('目标语言', 'language', st.language || '', { placeholder: '例如 Bahasa Indonesia' })}
+              ${field('每天产品点击目标', 'targetClicks', st.targetClicks || 100, { type: 'number' })}
+            </div>
+            <div class="setup-section"><div class="setup-section-head"><b>比较优势</b><span>2–5 条 · 一条只讲一个</span></div><div id="setup-adv">${initial.map((a) => setupAdvRow(a)).join('')}</div><button type="button" class="setup-add" data-action="setup-add-adv">${icon('plus')} 再加一条优势</button></div>
+            <div class="setup-codex"><b>你的本机 Codex（可选）</b><div class="field"><label>Codex API 地址</label><input class="input" id="setup-codex" name="codexApi" value="${esc(st.codexApi || codexEndpoint() || '')}" placeholder="http://127.0.0.1:8767"><div class="setup-status" id="setup-status">本机默认 http://127.0.0.1:8767；朋友使用自己的地址。</div></div><div class="flex mt10"><button type="button" class="btn sm" data-action="setup-test-codex">${icon('link')}测试连接</button><span class="note">只用本机/你自己的 Codex，不上传外部。</span></div></div>
+            <div class="setup-actions"><button type="button" class="btn" data-action="setup-manual">先手动进入</button><button type="button" class="btn primary" data-action="setup-generate">${icon('spark')}让 Codex 生成后续</button></div>
+          </form>
+        </div>
+      </div>
+    </div>`;
+  }
+  function collectSetup() {
+    const f = $('#setup-form'); if (!f) return null;
+    const fd = new FormData(f);
+    const advantages = $$('[data-adv-row]', f).map((row) => {
+      const inputs = row.querySelectorAll('input');
+      return { title: inputs[0].value.trim(), proof: inputs[1].value.trim(), status: '待补证据', id: uid('adv') };
+    }).filter((a) => a.title);
+    const brand = String(fd.get('brand') || '').trim();
+    const product = String(fd.get('product') || '').trim();
+    if (!brand || !product) { alert('品牌和主推产品必填'); return null; }
+    if (advantages.length < 2 || advantages.length > 5) { alert('请填写 2–5 条比较优势'); return null; }
+    return {
+      brand, product,
+      category: String(fd.get('category') || '').trim(),
+      market: String(fd.get('market') || '').trim(),
+      language: String(fd.get('language') || '').trim(),
+      targetClicks: Number(fd.get('targetClicks') || 100),
+      codexApi: String(fd.get('codexApi') || '').trim(),
+      advantages
+    };
+  }
+  function applySetupSettings(data, complete = false) {
+    S.settings = Object.assign({}, S.settings, {
+      brand: data.brand, product: data.product, category: data.category, market: data.market,
+      language: data.language, targetClicks: data.targetClicks, codexApi: data.codexApi,
+      projectName: data.brand + ' 项目', setupComplete: complete
+    });
+    S.advantages = data.advantages.map((a) => ({ ...a, status: a.status || '待补证据' }));
+  }
+  function setupManual() {
+    const data = collectSetup(); if (!data) return;
+    applySetupSettings(data, true);
+    if (!S.adjacentScenes.length) S.adjacentScenes = JSON.parse(JSON.stringify(window.SEED.adjacentScenes));
+    S.ui.page = 'strategy'; save(); render(); toast('项目已创建，可以手动继续');
+  }
+  async function setupGenerate() {
+    const data = collectSetup(); if (!data) return;
+    const endpoint = data.codexApi || codexEndpoint();
+    if (!endpoint) { alert('请在 Codex API 地址里填写你自己的本机地址，例如 http://127.0.0.1:8767'); return; }
+    applySetupSettings(data, false);
+    save();
+    openModal(`${modalHead('Codex 正在建立工作台', '生成定位、场景、UGC 账号、一周主题和评论句。通常 30–120 秒。')}<div class="modal-body"><div class="codex-loading"><div class="spinner"></div><b>正在读产品与比较优势…</b><div class="note mt10">${esc(endpoint)}</div></div><div class="modal-actions"><button class="btn" data-action="close-modal">先关掉</button></div></div>`);
+    try {
+      const res = await fetch(`${endpoint}/api/codex`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'bootstrap', project: { ...S.settings }, advantages: data.advantages }) });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      applyBootstrap(data, json.result);
+    } catch (err) {
+      openModal(`${modalHead('Codex 没有完成', '可以继续手动填写，或检查本机 API。')}<div class="modal-body"><div class="alert"><div><b>${esc(err.message || String(err))}</b><br>确认 Codex API 已运行：<code>python3 bot/codex_api.py</code>；分享版还需要你自己的地址。</div></div><div class="modal-actions"><button class="btn" data-action="close-modal">关闭</button><button class="btn primary" data-action="setup-manual">先手动进入</button></div></div>`);
+    }
+  }
+  function applyBootstrap(data, r) {
+    applySetupSettings(data, true);
+    S.adjacentScenes = (r.scenes || []).map((x) => ({ id: uid('sc'), ...x }));
+    S.accounts = (r.accounts || []).map((a, i) => ({
+      id: uid('a'), name: a.name, handle: (() => { const h = String(a.handle || '').replace(/^@+/, '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30); return h ? '@' + h : '@account' + (i + 1); })(),
+      age: a.age || 24, city: a.city || '', persona: a.persona || '', audience: a.audience || '',
+      tone: a.tone || '', bio: a.bio || '', followers: 0, posts: 0, dailyVideos: 2,
+      status: '装修中', showcase: false,
+      pillars: a.pillars || [], notes: a.notes || '',
+      checklist: { avatar: false, nickname: false, bio: false, pinned3: false, showcase: false, profileLink: false }
+    }));
+    S.codexStrategy = {
+      positioning: r.positioning || '',
+      principles: r.weekly_themes || [],
+      sample_comments: (r.comment_bank || []).slice(0, 4).map((c) => ({ text: c.text, goal: c.layer, why_zh: c.why_zh })),
+      risks: r.risks || []
+    };
+    S.weeklyThemes = r.weekly_themes || [];
+    S.commentBank = r.comment_bank || [];
+    S.searchQueries = r.search_queries || [];
+    S.posts = []; S.metrics = []; S.plan = buildPlan();
+    S.ui.page = 'overview'; S.ui.day = 0;
+    save(); closeModal(); render(); toast('工作台已建立：先完成账号装修，再找真实热帖');
+  }
+  async function testCodex() {
+    const input = $('#setup-codex');
+    const ep = (input?.value || codexEndpoint() || '').trim().replace(/\/$/, '');
+    const status = $('#setup-status');
+    if (!ep) { if (status) status.textContent = '先填 Codex API 地址'; return; }
+    if (status) status.textContent = '正在连接 ' + ep + ' …';
+    try {
+      const r = await fetch(ep + '/health');
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      if (status) status.textContent = '已连接：' + ep;
+      toast('Codex 连接正常');
+    } catch (e) {
+      if (status) status.textContent = '连接失败：' + (e.message || String(e));
+    }
+  }
+
   /* ---------- Strategy ---------- */
   function pageStrategy() {
     const c = calc();
     const st = S.settings;
     const matrix = S.adjacentScenes;
     return `
-    <div class="page-head"><div><div class="eyebrow">STRATEGY / ADJACENT</div><h2>先定比较优势，再反推内容量。</h2><p>相邻策略不是“找任何泛流量帖”，而是找你的产品/问题已经出现在场景里的帖子。产品优势要能配一条可核实证据，否则不进评论。</p></div><div class="flex"><span class="badge lime">相邻优先</span>${IS_LOCAL ? `<button class="btn primary" data-action="codex-strategy">${icon('spark')}Codex 生成策略</button>` : `<span class="badge gray">SHARE MODE</span>`}</div></div>
+    <div class="page-head"><div><div class="eyebrow">STRATEGY / ADJACENT</div><h2>先定比较优势，再反推内容量。</h2><p>相邻策略不是“找任何泛流量帖”，而是找你的产品/问题已经出现在场景里的帖子。产品优势要能配一条可核实证据，否则不进评论。</p></div><div class="flex"><span class="badge lime">相邻优先</span>${codexEndpoint() ? `<button class="btn primary" data-action="codex-strategy">${icon('spark')}Codex 生成策略</button>` : `<span class="badge gray">未配置 Codex</span>`}</div></div>
     <div class="split">
       <div class="card">
         <div class="card-head"><div><div class="card-title">产品比较优势</div><div class="card-sub">每条优势必须配“可公开说的证据”，否则只作为内部提示</div></div><button class="btn sm" data-action="add-advantage">${icon('plus')}加一条</button></div>
@@ -383,6 +524,9 @@
         <div><div class="card-title" style="font-size:11px">风险</div><div class="rule-list mt10">${(cs.risks || []).map((x) => `<div class="rule"><span class="n">!</span><div><b>${esc(x)}</b></div></div>`).join('')}</div></div>
       </div>
       <div class="divider"></div><div class="card-title" style="font-size:11px">示例评论</div><div class="grid grid-3 mt10">${(cs.sample_comments || []).map((x) => `<div class="matrix-card"><span class="badge ${x.goal === 'search' ? 'lime' : x.goal === 'profile' ? 'blue' : 'gray'}">${x.goal === 'search' ? '搜索' : x.goal === 'profile' ? '软主页' : '纯互动'}</span><div class="small mt10">${esc(x.text)}</div><div class="note mt10">${esc(x.why_zh)}</div></div>`).join('')}</div>
+      ${S.weeklyThemes?.length ? `<div class="divider"></div><div class="card-title" style="font-size:11px">本周主题</div><div class="pill-row mt10">${S.weeklyThemes.map((x) => `<span class="badge blue">${esc(x)}</span>`).join('')}</div>` : ''}
+      ${S.searchQueries?.length ? `<div class="divider"></div><div class="card-title" style="font-size:11px">Codex 搜索词</div><div class="pill-row mt10">${S.searchQueries.map((q) => `<button class="chip" data-action="copy-query" data-query="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : ''}
+      ${S.commentBank?.length ? `<details class="mt14"><summary class="note" style="cursor:pointer">查看完整评论句库（${S.commentBank.length} 条）</summary><div class="table-wrap mt10" style="max-height:320px"><table style="min-width:0"><thead><tr><th>场景</th><th>层级</th><th>句子</th></tr></thead><tbody>${S.commentBank.map((c) => `<tr><td>${esc(c.scene || '')}</td><td><span class="badge ${c.layer === 'search' ? 'lime' : c.layer === 'profile' ? 'blue' : 'gray'}">${c.layer === 'search' ? '搜索' : c.layer === 'profile' ? '软主页' : '纯互动'}</span></td><td><div class="copy">${esc(c.text)}</div><div class="td-sub">${esc(c.why_zh || '')}</div></td></tr>`).join('')}</tbody></table></div></details>` : ''}
       <div class="flex mt10"><button class="btn" data-action="codex-strategy">${icon('refresh')}重新生成</button><button class="btn" data-action="clear-codex-strategy">清除结论</button></div>
     </div>`;
   }
@@ -425,6 +569,7 @@
       <td><div class="actions">${p.status !== '不合格' ? `<button class="btn sm" data-action="add-to-plan" data-id="${p.id}">${icon('plus')}排期</button>` : ''}<button class="iconbtn" data-action="open-post" data-id="${p.id}" title="编辑">${icon('edit')}</button><a class="iconbtn" href="${esc(p.url)}" target="_blank" rel="noopener" title="打开原帖">${icon('external')}</a><button class="iconbtn" data-action="delete-post" data-id="${p.id}" title="删除">${icon('trash')}</button></div></td>
     </tr>`).join('') : `<tr><td colspan="8"><div class="empty">没有符合筛选的帖子。用“找帖模板”去 TikTok 搜，或新增一条。</div></td></tr>`}
     </tbody></table></div>
+    ${!ps.length && S.searchQueries?.length ? `<div class="card mt14"><div class="card-head"><div><div class="card-title">Codex 建议搜索词</div><div class="card-sub">先搜这些，再按原帖 ≤7 天 / 产品场景 / 热度筛选</div></div></div><div class="pill-row">${S.searchQueries.map((q) => `<button class="chip" data-action="copy-query" data-query="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}
     <div class="grid grid-3 mt14">
       <div class="card"><div class="card-head"><div><div class="card-title">选帖顺序</div></div></div><div class="rule-list"><div class="rule"><span class="n">1</span><div><b>原帖 ≤7 天</b><span>看发布时间，不看评论时间。</span></div></div><div class="rule"><span class="n">2</span><div><b>产品场景成立</b><span>产品/问题在帖里，不硬塞。</span></div></div><div class="rule"><span class="n">3</span><div><b>热度 + 可评论</b><span>播放/互动有证据，账号能评。</span></div></div></div></div>
       <div class="card"><div class="card-head"><div><div class="card-title">回复优先</div></div></div><p class="note">评论区里已经有人问“dalaman apa / nerawang nggak / size berapa”时，优先回复那条，而不是再发一条一级留言。回复更像人，也更容易被看到。</p><div class="mt10"><span class="badge blue">回复已有评论</span> <span class="badge gray">一级留言</span></div></div>
@@ -481,7 +626,7 @@
     return `
     <div class="page-head"><div><div class="eyebrow">PLAN / 7 DAYS</div><h2>一周评论与 UGC 排班。</h2><p>每天 ${comments.length} 条评论 + ${videos.length} 条 UGC；评论按 70/20/10 分配纯互动/软主页/搜索。先按这个跑，发布后在发布台回填 URL。</p></div></div>
     <div class="week-strip">${ds.map((d, i) => { const m = metricFor(d); const t = planFor(d); return `<button class="day-btn ${i === day ? 'active' : ''}" data-action="set-day" data-day="${i}"><div class="dow">${dowFmt(d)}</div><div class="date">${dateFmt(d)}</div><div class="clicks">${m.clicks} clicks · ${t.filter((x) => x.type === 'comment').length} 评论</div><div class="bar"><i style="width:${Math.min(100, m.clicks)}%"></i></div></button>`; }).join('')}</div>
-    <div class="plan-summary"><div><b>${comments.length}</b><span>评论 / DAY</span></div><div><b>${videos.length}</b><span>UGC / DAY</span></div><div><b>${c.total.toFixed(0)}</b><span>模型点击 / DAY</span></div><div><b>${st.done}/${st.all}</b><span>已发布任务</span></div></div>
+    <div class="plan-summary"><div><b>${comments.length}</b><span>评论 / DAY</span></div><div><b>${videos.length}</b><span>UGC / DAY</span></div><div><b>${c.total.toFixed(0)}</b><span>模型点击 / DAY</span></div><div><b>${st.done}/${st.all}</b><span>已发布任务</span></div></div>${comments.length === 0 ? '<div class="warn mt10">还没有目标帖：当前只有 UGC 内容任务。先去热帖池添加真实帖子，再用 Codex 生成评论。<div class="flex mt10"><button class="btn primary" data-action="nav" data-page="posts">去热帖池</button></div></div>' : ''}
     <div class="split">
       <div>
         <div class="plan-section"><div class="plan-head"><h3>评论任务</h3><span>${date} · ${dowFmt(date)} · 70/20/10 · <span class="badge ${duplicateCopy ? 'amber' : 'green'}">重复句 ${duplicateCopy}</span>${pendingPosts ? ` <span class="badge amber">${pendingPosts} 条待确认目标帖</span>` : ''}</span></div>
@@ -591,7 +736,10 @@
     }
   }
   function render() {
-    $('#app').innerHTML = sidebar() + `<main class="main">${topbar()}<div id="view">${pageHTML()}</div></main>`;
+    const app = $('#app');
+    if (S.ui.page === 'setup') { app.className = 'setup-root'; app.innerHTML = pageSetup(); return; }
+    app.className = 'app';
+    app.innerHTML = sidebar() + `<main class="main">${topbar()}<div id="view">${pageHTML()}</div></main>`;
     bindInputs();
   }
   function bindInputs() {
@@ -822,6 +970,7 @@
         ${field('品类', 'category', st.category || '', { placeholder: '例如 基础款 T 恤 / 护肤 / 小家电' })}
         ${field('市场', 'market', st.market || '', { placeholder: '例如 Indonesia' })}
         ${field('目标语言', 'language', st.language || '', { placeholder: '例如 Bahasa Indonesia' })}
+        ${field('Codex API 地址', 'codexApi', st.codexApi || codexEndpoint() || '', { cls: 'full', placeholder: 'http://127.0.0.1:8767' })}
         ${field('价格（展示用）', 'price', st.price || 0, { type: 'number' })}
         ${field('每天产品点击目标', 'targetClicks', st.targetClicks || 100, { type: 'number' })}
         ${field('开始日期', 'weekStart', st.weekStart || '2026-11-30', { type: 'date' })}
@@ -830,7 +979,7 @@
         ${field('UGC 平均播放假设', 'avgViews', st.avgViews || 12000, { type: 'number' })}
         ${field('视频→点击 % 假设', 'videoCtr', st.videoCtr || 0.14, { type: 'number', step: '0.01' })}
       </div>
-      <div class="note mt10">目标反推和演示数据会随这些字段变化；真实数据仍在“数据看板 → 记录今日”里单独录入。${IS_LOCAL ? '' : '<br>分享版是纯前端，Codex 按钮只在你自己电脑运行完整版时出现。'}</div>
+      <div class="note mt10">目标反推和演示数据会随这些字段变化；真实数据仍在“数据看板 → 记录今日”里单独录入。${codexEndpoint() ? '' : '<br>还没有配置 Codex：可以在下方填写你自己的本机地址（如 http://127.0.0.1:8767），或先手动使用。'}</div>
       <div class="modal-actions" style="justify-content:space-between"><div class="flex"><button type="button" class="btn" data-action="reset-demo">载入 Gayalab 示例</button><button type="button" class="btn danger" data-action="new-project">新建空白项目</button></div><div class="flex"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn primary">保存项目</button></div></div>
       </div></form>`);
   }
@@ -843,7 +992,7 @@
     });
     S.adjacentScenes = [{ id: uid('sc'), name: '相邻场景 1', scene: '你的产品出现在什么场景/问题里？', angle: '从一个具体细节切进去', avoid: '不要直接打竞品' }];
     S.advantages = []; S.posts = []; S.accounts = []; S.plan = []; S.metrics = []; S.codexStrategy = null;
-    S.ui.page = 'strategy'; S.ui.day = 0;
+    S.settings.setupComplete = false; S.ui.page = 'setup'; S.ui.day = 0;
     save(); closeModal(); render(); toast('空白项目已创建');
   }
   function openScene(id) {
@@ -860,7 +1009,8 @@
   let codexBusy = false;
   let codexPending = null;
   async function runCodex(kind) {
-    if (!IS_LOCAL) { toast('分享版不包含 Codex API；在本机运行完整版即可使用 Codex'); return; }
+    const endpoint = codexEndpoint();
+    if (!endpoint) { toast('先在项目设置里填写 Codex API 地址'); openProject(); return; }
     if (!S.settings.product) { toast('先在项目设置里填主推产品'); openProject(); return; }
     if (codexBusy) { toast('Codex 正在推理，请稍等'); return; }
     const kindLabel = kind === 'strategy' ? '策略' : '评论';
@@ -878,7 +1028,7 @@
         payload.commentGoal = tasks.length;
         if (!tasks.length) { codexBusy = false; closeModal(); toast('今天还没有评论任务'); return; }
       }
-      const res = await fetch(`${CODEX_API}/api/codex`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+      const res = await fetch(`${endpoint}/api/codex`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
       codexBusy = false;
@@ -947,6 +1097,11 @@
     if (action === 'open-find') { openFind(); return; }
     if (action === 'add-to-plan') { openAddToPlan(el.dataset.id); return; }
     if (action === 'edit-task') { openEditTask(el.dataset.id); return; }
+    if (action === 'setup-add-adv') { const wrap = $('#setup-adv'); if (wrap && wrap.children.length >= 5) { toast('最多 5 条比较优势'); } else if (wrap) { wrap.insertAdjacentHTML('beforeend', setupAdvRow()); } return; }
+    if (action === 'setup-remove-adv') { const wrap = $('#setup-adv'); if (wrap && wrap.children.length > 2) el.closest('[data-adv-row]').remove(); return; }
+    if (action === 'setup-test-codex') { testCodex(); return; }
+    if (action === 'setup-manual') { setupManual(); return; }
+    if (action === 'setup-generate') { setupGenerate(); return; }
     if (action === 'open-project') { openProject(); return; }
     if (action === 'new-project') { newProject(); return; }
     if (action === 'open-scene') { openScene(el.dataset.id); return; }
@@ -989,9 +1144,10 @@
     e.preventDefault();
     const fd = new FormData(f);
     const form = f.dataset.form;
+    if (form === 'setup') { setupGenerate(); return; }
     if (form === 'project') {
       const st = S.settings;
-      ['projectName','brand','product','category','market','language','weekStart'].forEach((k) => { st[k] = String(fd.get(k) || '').trim(); });
+      ['projectName','brand','product','category','market','language','weekStart','codexApi'].forEach((k) => { st[k] = String(fd.get(k) || '').trim(); });
       ['price','targetClicks','commentGoal','videosPerAccount','avgViews','videoCtr'].forEach((k) => { st[k] = Number(fd.get(k) || 0); });
       if (!st.brand || !st.product) { alert('品牌和主推产品必填'); return; }
       S.plan = buildPlan(); S.ui.day = 0; save(); closeModal(); render(); toast('项目已保存，计划已按新设置重排'); return;
@@ -1078,6 +1234,7 @@
   });
 
   // initialize
-  if (!Array.isArray(S.plan) || !S.plan.length) { S.plan = buildPlan(); save(); }
+  if (!S.settings.setupComplete) S.ui.page = 'setup';
+  if (S.settings.setupComplete && (!Array.isArray(S.plan) || !S.plan.length)) { S.plan = buildPlan(); save(); }
   render();
 })();
